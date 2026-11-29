@@ -27,4 +27,9 @@ rm -rf web/pkg dist
 wasm-bindgen --target web --no-typescript --out-dir web/pkg target/wasm32-unknown-unknown/web/latency_trace_web.wasm
 mkdir -p dist
 cp -r web/. dist/
+# The footer says when and from which commit the site was built; a commit with uncommitted changes is marked as such.
+commit=$(git rev-parse --short HEAD 2> /dev/null || echo unknown)
+git diff --quiet HEAD 2> /dev/null || commit="$commit (modified)"
+built="Built $(date -u '+%Y-%m-%d %H:%M UTC') from <a href=\"https://github.com/ls-1801/nes-latency-trace/commit/${commit%% *}\">$commit</a>"
+sed -i "s|<!--BUILD-->.*<!--/BUILD-->|$built|" dist/index.html
 echo "built dist/ ($(du -sh dist | cut -f1))"
