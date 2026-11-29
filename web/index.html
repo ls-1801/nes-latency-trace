@@ -1,0 +1,86 @@
+<!doctype html>
+<!--
+    Licensed under the Apache License, Version 2.0 (the "License");
+    you may not use this file except in compliance with the License.
+    You may obtain a copy of the License at
+
+        https://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing, software
+    distributed under the License is distributed on an "AS IS" BASIS,
+    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    See the License for the specific language governing permissions and
+    limitations under the License.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NES Latency Trace</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <h1>NES Latency Trace</h1>
+  <p class="lead">Analyzes the event traces of NebulaStream workers built with <code>-DNES_EVENT_TRACE_BACKENDS=ring</code>. The analysis runs in your browser; your files are not uploaded.</p>
+</header>
+<main>
+  <section class="card" id="load">
+    <h2>Load a run</h2>
+    <div id="drop" tabindex="0">
+      <p><b>Drop trace files, a folder, or archives here</b></p>
+      <p class="hint">or <button type="button" id="pick-files">choose files</button> <button type="button" id="pick-folder">choose a folder</button></p>
+      <input type="file" id="files" multiple hidden>
+      <input type="file" id="folder" webkitdirectory multiple hidden>
+    </div>
+    <p class="hint">Each load becomes one run. Load the files of all workers of a run together: <code>*.bin</code> and <code>*.plan</code> of every worker, from one or several hosts, and <code>sched.txt</code> or <code>sched.&lt;hostname&gt;.txt</code> if you recorded scheduling events. Files may be gzipped (<code>.gz</code>) or packed in a <code>.tar</code>, <code>.tar.gz</code> or <code>.tgz</code>. Earlier results (<code>analysis.json</code>, <code>report.json</code>) open as runs, too.</p>
+    <details id="options">
+      <summary>Options</summary>
+      <label><input type="checkbox" id="correct-clocks" checked> Align the clocks of different hosts with the network acks</label>
+      <label><input type="checkbox" id="keep-warmup"> Count buffers that started before every pipeline ran once (warm-up) in the summary</label>
+      <label>Summary and Perfetto trace only for queries containing <input type="text" id="query" placeholder="any query"></label>
+    </details>
+  </section>
+
+  <section id="runs"></section>
+
+  <section class="card" id="actions" hidden>
+    <h2>Report</h2>
+    <p class="hint" id="actions-hint"></p>
+    <div class="buttons">
+      <button type="button" class="primary" id="open-report">Open report</button>
+      <button type="button" id="download-report">Download report.html</button>
+      <button type="button" id="download-offline">Download offline report.html</button>
+      <button type="button" id="download-report-json">Download report.json</button>
+    </div>
+    <p class="hint">The report loads Plotly from a CDN when it opens. The offline report embeds Plotly (about 3.5 MB more), so it also opens without internet access.</p>
+    <p class="status" id="report-status"></p>
+  </section>
+</main>
+<footer>
+  <a href="https://github.com/ls-1801/nes-latency-trace">Source on GitHub</a> · command line tool: <code>cargo install --git https://github.com/ls-1801/nes-latency-trace latency-trace</code>
+</footer>
+
+<template id="run-template">
+  <section class="card run">
+    <div class="run-head">
+      <input type="text" class="label" aria-label="Run name">
+      <span class="meta"></span>
+      <button type="button" class="remove" title="Remove this run">Remove</button>
+    </div>
+    <p class="status"></p>
+    <p class="hint ignored" hidden></p>
+    <details class="summary" hidden>
+      <summary>Summary</summary>
+      <pre></pre>
+    </details>
+    <div class="buttons run-buttons" hidden>
+      <button type="button" class="download-analysis">Download analysis.json</button>
+      <button type="button" class="download-perfetto">Download Perfetto trace</button>
+      <button type="button" class="download-chrome">Download Chrome trace</button>
+    </div>
+  </section>
+</template>
+</body>
+</html>

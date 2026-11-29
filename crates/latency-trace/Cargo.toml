@@ -1,0 +1,36 @@
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+
+#    https://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Analyzes the event trace files of the ring backend of NebulaStream (nes-common/include/Util/EventTrace.hpp): the library and the
+# latency-trace command line tool.
+[package]
+name = "latency-trace"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+clap = { version = "4", features = ["derive"], optional = true }
+indexmap = { version = "2.11", features = ["serde"] }
+regex = "1.11"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.145", features = ["preserve_order"] }
+
+[features]
+default = ["cli"]
+# The latency-trace command line tool; the web app builds the library without it.
+cli = ["dep:clap"]
+
+[[bin]]
+name = "latency-trace"
+path = "src/main.rs"
+required-features = ["cli"]
