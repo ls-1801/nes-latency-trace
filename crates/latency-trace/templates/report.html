@@ -60,10 +60,12 @@ main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12p
 #gantt-cursor { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 #gantt-cursor .line { position: absolute; width: 0; border-left: 1px solid var(--text); }
 #gantt-cursor .line.hover { border-left: 1px dashed var(--muted); }
+#gantt-cursor .line.snapped { border-left: 1px solid var(--accent); }
 #gantt-cursor .band { position: absolute; background: color-mix(in srgb, var(--accent) 14%, transparent); }
 #gantt-cursor .tag { position: absolute; transform: translateX(-50%); white-space: nowrap; font: 11px/1.3 system-ui, sans-serif;
   padding: 1px 5px; border-radius: 4px; background: var(--text); color: var(--card); font-variant-numeric: tabular-nums; }
 #gantt-cursor .tag.hover { background: var(--muted); }
+#gantt-cursor .tag.snapped { background: var(--accent); color: #fff; }
 #gantt-cursor .tag.delta { background: var(--accent); color: #fff; }
 #open table { border-collapse: collapse; font-size: 12px; width: 100%; }
 #open td, #open th { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line); }
@@ -125,7 +127,7 @@ main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12p
   </section>
   <section class="card wide">
     <h2 id="gantt-title">Single buffer</h2>
-    <p class="hint">Click a point in the latency chart. Drag across the chart to zoom into a time range, double-click to zoom out. Click to set marker A, click again for marker B and the time between them; Esc clears the markers.</p>
+    <p class="hint">Click a point in the latency chart. Drag across the chart to zoom into a time range, double-click to zoom out. Click to set marker A, click again for marker B and the time between them; Esc clears the markers. Over a bar, the cursor snaps to its start or end; hold Alt to place it freely.</p>
     <div id="gantt-frame"><div id="gantt"></div><div id="gantt-cursor"></div></div>
     <p class="hint" id="gantt-note"></p>
     <div id="gantt-counters"></div>
@@ -534,11 +536,14 @@ const ganttCounters = [];
 /// Time cursor of the single-buffer chart, as in VTune: a dashed line follows the mouse and shows its time; a click sets marker A, the
 /// next marker B, with their times and the time between them; a further click starts again at A. Esc clears the markers. Times are
 /// in ms on the chart's time axis. Drawn in #gantt-cursor over the plot, from the axis' own scale, so hovering does not redraw it.
-const cursor = {hover: null, marks: []};
+/// `hover` is the time under the mouse, `edge` names the bar edge it snapped to ("start", "end" or null).
+const cursor = {hover: null, edge: null, marks: []};
+/// Within this distance of the start or end of a bar in the row under the mouse, the cursor snaps to it.
+const SNAP_PX = 12;
 /// A second click within this time is a double click, which zooms out and sets no marker.
 const DOUBLE_CLICK_MS = 350;
 const fmtTime = value => `${value.toFixed(3)} ms`;
-const fmtDelta = value => (Math.abs(value) < 1 ? `Δ ${(value * 1000).toFixed(1)} µs` : `Δ ${value.toFixed(3)} ms`);
+const fmtDelta = value => (Math.abs(value) < 1 ? `Δ ${Math.abs(value * 1000).toFixed(1)} µs` : `Δ ${Math.abs(value).toFixed(3)} ms`);
 
 function drawTimeCursor() {
   const element = document.getElementById("gantt");
@@ -561,9 +566,35 @@ function drawTimeCursor() {
     if (inside(value)) html += line(value, "mark") + tag(x(value), box.t + 2, `${"AB"[index]} ${fmtTime(value)}`, "mark");
   });
   if (cursor.hover !== null && inside(cursor.hover)) {
-    html += line(cursor.hover, "hover") + tag(x(cursor.hover), box.t + 22, fmtTime(cursor.hover), "hover");
+    const kind = cursor.edge ? "snapped" : "hover";
+    html += line(cursor.hover, kind) + tag(x(cursor.hover), box.t + 22, `${cursor.edge ? cursor.edge + " " : ""}${fmtTime(cursor.hover)}`, kind);
   }
   overlay.innerHTML = html;
+}
+
+/// The start or end of a bar in the row under (px, py), pixels in the chart, that is nearest to px and at most SNAP_PX away, as
+/// {time, edge}; null if there is none. Every bar is drawn from `base` (its start, ms) with length `x`.
+function nearestEdge(element, px, py) {
+  const full = element._fullLayout;
+  for (const [name, id] of [["yaxis", "y"], ["yaxis2", "y2"]]) {
+    const axis = full[name];
+    if (!axis || !axis.visible || py < axis._offset || py > axis._offset + axis._length) continue;
+    const row = axis._categories[Math.round(axis.p2l(py - axis._offset))];
+    let best = null;
+    for (const trace of element.data) {
+      if ((trace.yaxis || "y") !== id || !trace.base) continue;
+      trace.y.forEach((label, index) => {
+        if (label !== row) return;
+        const start = trace.base[index];
+        for (const [edge, time] of [["start", start], ["end", start + trace.x[index]]]) {
+          const distance = Math.abs(full.xaxis._offset + full.xaxis.l2p(time) - px);
+          if (distance <= SNAP_PX && (!best || distance < best.distance)) best = {time, edge, distance};
+        }
+      });
+    }
+    return best;
+  }
+  return null;
 }
 
 function wireTimeCursor(element) {
@@ -577,22 +608,31 @@ function wireTimeCursor(element) {
     const rect = element.getBoundingClientRect(), box = full._size;
     const px = event.clientX - rect.left, py = event.clientY - rect.top;
     if (px < box.l || px > box.l + box.w || py < box.t || py > box.t + box.h) return null;
-    return full.xaxis.p2l(px - full.xaxis._offset);
+    const snapped = event.altKey ? null : nearestEdge(element, px, py);
+    return snapped ? {time: snapped.time, edge: snapped.edge} : {time: full.xaxis.p2l(px - full.xaxis._offset), edge: null};
   };
-  frame.addEventListener("mousemove", event => { cursor.hover = timeAt(event); drawTimeCursor(); });
-  frame.addEventListener("mouseleave", () => { cursor.hover = null; drawTimeCursor(); });
+  const update = event => {
+    const at = timeAt(event);
+    cursor.hover = at ? at.time : null;
+    cursor.edge = at ? at.edge : null;
+    drawTimeCursor();
+  };
+  frame.addEventListener("mousemove", update);
+  frame.addEventListener("mouseleave", () => { cursor.hover = null; cursor.edge = null; drawTimeCursor(); });
   /// A click sets a marker; it waits for a possible double click, which zooms out instead. Plotly covers the page while a mouse
   /// button is down, so the end of a drag reaches the cover, not the chart, and is no click here.
   /// Double clicks are detected here: the browser's dblclick event does not reach the chart either.
   let down = null, pending = null, lastClick = 0;
-  frame.addEventListener("mousedown", event => { down = {x: event.clientX, y: event.clientY}; }, true);
+  frame.addEventListener("mousedown", event => {
+    down = {x: event.clientX, y: event.clientY, time: timeAt(event)?.time ?? null};
+  }, true);
   frame.addEventListener("click", event => {
     if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 3) return;
     const now = performance.now(), double = now - lastClick < DOUBLE_CLICK_MS;
     lastClick = now;
     clearTimeout(pending);
     pending = null;
-    const time = timeAt(event);
+    const time = down.time;
     if (double || time === null) return;
     pending = setTimeout(() => {
       pending = null;
