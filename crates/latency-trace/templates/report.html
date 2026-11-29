@@ -623,8 +623,21 @@ function wireTimeCursor(element) {
   /// button is down, so the end of a drag reaches the cover, not the chart, and is no click here.
   /// Double clicks are detected here: the browser's dblclick event does not reach the chart either.
   let down = null, pending = null, lastClick = 0;
+  /// A drag zooms. While the button is down, Plotly covers the page, so the cursor follows the mouse on the document; the zoom range
+  /// is then set to the (snapped) times where the drag began and ended, instead of the raw mouse positions Plotly zoomed to.
+  let dragging = false, zoomTo = null;
   frame.addEventListener("mousedown", event => {
     down = {x: event.clientX, y: event.clientY, time: timeAt(event)?.time ?? null};
+    dragging = true;
+  }, true);
+  document.addEventListener("mousemove", event => { if (dragging) update(event); }, true);
+  document.addEventListener("mouseup", event => {
+    if (!dragging) return;
+    dragging = false;
+    const end = timeAt(event)?.time ?? null;
+    const moved = down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 3;
+    zoomTo = moved && down.time !== null && end !== null && end !== down.time
+      ? [Math.min(down.time, end), Math.max(down.time, end)] : null;
   }, true);
   frame.addEventListener("click", event => {
     if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 3) return;
@@ -645,7 +658,14 @@ function wireTimeCursor(element) {
   });
   element.on("plotly_afterplot", drawTimeCursor);
   /// The counters under the chart show the same time range.
-  element.on("plotly_relayout", () => {
+  element.on("plotly_relayout", change => {
+    if (zoomTo && change["xaxis.range[0]"] !== undefined) {
+      const range = zoomTo;
+      zoomTo = null;
+      Plotly.relayout(element, {"xaxis.range": range});
+      return;
+    }
+    zoomTo = null;
     const range = element._fullLayout.xaxis.range.slice();
     for (const div of ganttCounters) Plotly.relayout(div, {"xaxis.range": range});
     drawTimeCursor();
