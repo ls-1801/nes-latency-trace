@@ -12,7 +12,7 @@
 
 /// Runs the analyzer (WebAssembly) off the page's thread. Messages from the page carry an `id` that the answer repeats:
 ///   {type: "analyze", id, files: [{file, name}], options: {label, keepWarmup, correctClocks, query}}
-///     -> progress messages, then {type: "analyzed", summary, ignored, analysis, perfetto} (JSON strings)
+///     -> progress messages, then {type: "analyzed", summary, ignored, analysis} (analysis as a JSON string)
 ///   {type: "chrome", id, run, merge} -> {type: "chrome", traces: "[[name, trace], ...]"}
 ///   {type: "report", id, inputs, labels, plotlyJs} -> {type: "report", report, html}
 ///   {type: "forget", run}
@@ -43,7 +43,7 @@ async function analyze({id, files, options}) {
   const result = run.analyze(options.label, options.keepWarmup, options.correctClocks, options.query || undefined);
   runs.set(id, run);
   const answer = {type: "analyzed", id, summary: result.summary, ignored: result.ignored, analysis: result.analysis ?? null,
-    perfetto: result.perfetto ?? null, bytes: total};
+    bytes: total};
   result.free();
   postMessage(answer);
 }

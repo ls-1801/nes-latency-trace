@@ -15,7 +15,7 @@
 //! - [`parse`] reads trace, plan and scheduling files into a [`model::Trace`],
 //! - [`analyze`] stitches every sink buffer back to its source and builds the [`analyze::Analysis`] the report shows,
 //! - [`merge`] combines labeled analyses into one [`merge::Report`] to compare runs,
-//! - [`export`] writes JSON, the report page, Perfetto and Chrome traces, and a console summary.
+//! - [`export`] writes JSON, the report page, Chrome traces of the statistic events, and a console summary.
 
 pub mod analyze;
 pub mod export;

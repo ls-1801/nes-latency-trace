@@ -10,10 +10,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Writes analyses and reports out: as JSON, as the report page, as traces for Perfetto and Chrome, and as a console summary.
+//! Writes analyses and reports out: as JSON, as the report page, as Chrome traces of the statistic events, and as a console summary.
 
 pub mod chrome;
 pub mod html;
 pub mod json;
-pub mod perfetto;
 pub mod summary;

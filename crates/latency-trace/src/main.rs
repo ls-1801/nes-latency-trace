@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 use latency_trace::analyze::{self, Analysis, stats};
 use latency_trace::export::html::{self, Plotly};
-use latency_trace::export::{chrome, json, perfetto, summary};
+use latency_trace::export::{chrome, json, summary};
 use latency_trace::{Result, merge, parse};
 
 /// Analyzes the event trace files of NebulaStream workers built with -DNES_EVENT_TRACE_BACKENDS=ring.
@@ -29,8 +29,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Stitches every buffer that reached a sink back to its source, prints a summary, and writes analysis.json, report.html and
-    /// trace.json (for https://ui.perfetto.dev).
+    /// Stitches every buffer that reached a sink back to its source, prints a summary, and writes analysis.json and report.html.
     Analyze(AnalyzeArgs),
     /// Combines analyses (or merged reports) into one report.json and report.html, to compare runs.
     Merge(MergeArgs),
@@ -48,7 +47,7 @@ struct AnalyzeArgs {
     /// Name of the run in compared reports [default: the name of <TRACES>].
     #[arg(long)]
     label: Option<String>,
-    /// Console breakdown and trace.json only for queries whose name contains this.
+    /// Console breakdown only for queries whose name contains this.
     #[arg(long)]
     query: Option<String>,
     /// Keep buffers that started before every pipeline ran once.
@@ -122,22 +121,17 @@ fn run_analyze(args: AnalyzeArgs) -> Result<ExitCode> {
         label,
         data: analyze::analyze(&trace, &everything.chains),
     };
-    let (analysis_path, trace_path, report_path) = (
-        args.out.join("analysis.json"),
-        args.out.join("trace.json"),
-        args.out.join("report.html"),
-    );
+    let (analysis_path, report_path) =
+        (args.out.join("analysis.json"), args.out.join("report.html"));
     json::write(&analysis_path, &analysis)?;
-    perfetto::write(&trace_path, &sorted)?;
     html::write(
         &report_path,
         &analysis.into(),
         &Plotly::from_option(args.plotly_js.as_deref())?,
     )?;
     println!(
-        "\nwrote {}, {}, {}",
+        "\nwrote {}, {}",
         analysis_path.display(),
-        trace_path.display(),
         report_path.display()
     );
     Ok(ExitCode::SUCCESS)

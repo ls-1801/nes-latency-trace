@@ -107,7 +107,7 @@ async function addJsonRun(file, name) {
     else run.element.querySelector(".label").disabled = true;
     setStatus(run, analyses.length === 1 ? "Analysis loaded." : `Report with ${analyses.length} runs: ${analyses.map(a => a.label).join(", ")}.`);
     run.element.querySelector(".run-buttons").hidden = false;
-    for (const button of [".download-perfetto", ".download-chrome"]) run.element.querySelector(button).hidden = true;
+    run.element.querySelector(".download-chrome").hidden = true;
   } catch (error) {
     run.state = "failed";
     setStatus(run, `${name}: ${error.message}`, "error");
@@ -117,13 +117,12 @@ async function addJsonRun(file, name) {
 
 function createRun(label, source) {
   const element = $("run-template").content.firstElementChild.cloneNode(true);
-  const run = {id: nextId++, source, element, state: "new", analysis: null, perfetto: null, files: []};
+  const run = {id: nextId++, source, element, state: "new", analysis: null, files: []};
   run.label = () => element.querySelector(".label").value.trim() || "run";
   element.querySelector(".label").value = label;
   element.querySelector(".label").addEventListener("change", updateActions);
   element.querySelector(".remove").addEventListener("click", () => removeRun(run));
   element.querySelector(".download-analysis").addEventListener("click", () => download(`${slug(run.label())}.analysis.json`, run.analysis));
-  element.querySelector(".download-perfetto").addEventListener("click", () => download(`${slug(run.label())}.perfetto.json`, run.perfetto));
   element.querySelector(".download-chrome").addEventListener("click", () => downloadChrome(run));
   $("runs").appendChild(element);
   runs.push(run);
@@ -140,7 +139,6 @@ function removeRun(run) {
 function analyzed(run, result) {
   run.state = result.analysis ? "done" : "failed";
   run.analysis = result.analysis;
-  run.perfetto = result.perfetto;
   const element = run.element;
   setStatus(run, result.analysis ? `Analyzed ${(result.bytes / 1e6).toFixed(1)} MB.` : "No buffer could be followed from a source to a sink: the run has no complete chain.",
     result.analysis ? "" : "error");
@@ -154,7 +152,6 @@ function analyzed(run, result) {
   }
   element.querySelector(".run-buttons").hidden = false;
   element.querySelector(".download-analysis").disabled = !run.analysis;
-  element.querySelector(".download-perfetto").disabled = !run.perfetto;
   updateActions();
 }
 

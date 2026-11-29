@@ -15,10 +15,9 @@
 
 use latency_trace::analyze::{self, Analysis, stats};
 use latency_trace::export::html::{self, PLOTLY_CDN, Plotly};
-use latency_trace::export::{chrome, perfetto, summary};
+use latency_trace::export::{chrome, summary};
 use latency_trace::merge::{self, Report};
 use latency_trace::parse::{self, Inputs};
-use serde_json::json;
 use wasm_bindgen::prelude::*;
 
 fn error(error: impl std::fmt::Display) -> JsError {
@@ -55,7 +54,7 @@ impl Run {
     }
 
     /// Stitches the chains of the run. The analysis keeps the warm-up chains, marked; `keep_warmup` decides whether the summary and
-    /// the Perfetto trace count them. `query` limits the summary's breakdown and the Perfetto trace to matching queries.
+    /// count them. `query` limits the summary's breakdown to matching queries.
     pub fn analyze(
         &self,
         label: String,
@@ -73,15 +72,9 @@ impl Run {
             chains.retain(|chain| chain.query.contains(query.as_str()));
         }
         let sorted = stats::by_latency(&chains);
-        let perfetto = if sorted.is_empty() {
-            None
-        } else {
+        if !sorted.is_empty() {
             summary.push_str(&summary::breakdown(&stats::breakdown(&sorted)));
-            Some(
-                serde_json::to_string(&json!({"traceEvents": perfetto::events(&sorted)}))
-                    .map_err(error)?,
-            )
-        };
+        }
         let analysis = if everything.chains.is_empty() {
             None
         } else {
@@ -95,7 +88,6 @@ impl Run {
             summary,
             ignored: inputs.ignored,
             analysis,
-            perfetto,
         })
     }
 
@@ -115,8 +107,6 @@ pub struct AnalyzeResult {
     pub ignored: Vec<String>,
     /// The analysis as JSON, or none if no chain was complete.
     pub analysis: Option<String>,
-    /// The Perfetto trace of the slowest and a sample of the other chains as JSON, or none without chains.
-    pub perfetto: Option<String>,
 }
 
 /// Combines analyses or reports (JSON strings) into one report, see latency_trace::merge. A non-empty `labels[i]` renames the

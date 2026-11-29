@@ -25,7 +25,6 @@ is one run; load several runs to compare them in one report.
 | Summary | Complete chains per query with p50 and p99, counters, spans still open at the end, mean breakdown around p50, p90, p99 and max |
 | `report.html` | Interactive report: pipeline graph, latency over time, stage breakdowns and distributions, what every thread did while a buffer was on its way. With several runs, a selector and a comparison of their percentiles |
 | `analysis.json` / `report.json` | The data of the report, to merge or reopen later |
-| Perfetto trace | The slowest 50 buffers and a sample of 50 others, one track each, for https://ui.perfetto.dev |
 | Chrome trace | Queries, pipelines and tasks per worker thread, as the former `--enable_event_trace` of the worker wrote them |
 
 ## Command line tool
@@ -33,7 +32,7 @@ is one run; load several runs to compare them in one report.
 ```bash
 cargo install --git https://github.com/ls-1801/nes-latency-trace latency-trace
 
-latency-trace analyze /tmp/trace --label ring --out /tmp/report     # analysis.json, report.html, trace.json
+latency-trace analyze /tmp/trace --label ring --out /tmp/report     # analysis.json, report.html
 latency-trace merge /tmp/a/analysis.json /tmp/b/analysis.json --out /tmp/compare
 latency-trace chrome /tmp/trace --out /tmp/chrome [--merge]
 latency-trace --help
@@ -45,7 +44,7 @@ latency-trace --help
 
 | Path | Content |
 | --- | --- |
-| `crates/latency-trace` | The analyzer (library) and the `latency-trace` command line tool. `parse` reads trace, plan and scheduling files; `analyze` stitches the chains and builds the analysis; `merge` combines runs; `export` writes JSON, the report page, Perfetto and Chrome traces, and the summary |
+| `crates/latency-trace` | The analyzer (library) and the `latency-trace` command line tool. `parse` reads trace, plan and scheduling files; `analyze` stitches the chains and builds the analysis; `merge` combines runs; `export` writes JSON, the report page, Chrome traces of the statistic events, and the summary |
 | `crates/latency-trace/templates/report.html` | The report page, filled with the report's JSON |
 | `crates/latency-trace-web` | The analyzer compiled to WebAssembly for the web app |
 | `web/` | The web app: page, worker that runs the analyzer, archive reader |
