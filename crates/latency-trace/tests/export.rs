@@ -226,3 +226,52 @@ fn the_report_page_embeds_the_report_and_plotly() {
         inline.contains("<script>window.Plotly = {};</script>") && !inline.contains(PLOTLY_CDN)
     );
 }
+
+#[test]
+fn the_perfetto_trace_nests_without_overlaps() {
+    let dir = TempDir::new("perfetto");
+    let key = Key(1, 1, 1);
+    let mut events = vec![
+        begin_keyless(SOURCE_FILL, 0, 0),
+        end(SOURCE_FILL, 10 * US, 0, key, 1, 0),
+    ];
+    events.extend(span(ENQUEUE, key, 10 * US, 11 * US, 1, 0, 0));
+    events.extend(span(EXEC, key, 20 * US, 100 * US, 1, 1, 28));
+    // System clock far from the steady clock, as on a real host: absolute times of about 1.8e18 ns.
+    write(
+        dir.path(),
+        1,
+        0,
+        1_795_977_915_302_819_456,
+        "query q(distributed=Q)\nsource 1 1 GeneratorSource\npipeline 1 - PrintSink\n",
+        &events,
+        "host",
+    );
+    let trace = parse::load(&parse::read_traces(dir.path()).unwrap(), true).unwrap();
+    let stitched = stitch(&trace, false, true);
+    let sorted = latency_trace::analyze::stats::by_latency(&stitched.chains);
+    let trace_events = latency_trace::export::perfetto::events(&sorted);
+    let slices: Vec<&Value> = trace_events
+        .iter()
+        .filter(|event| event["ph"] != "M")
+        .collect();
+    assert!(
+        slices.len() >= 4 && slices.len().is_multiple_of(2),
+        "a begin and an end per segment"
+    );
+    let times: Vec<f64> = slices
+        .iter()
+        .map(|event| event["ts"].as_f64().unwrap())
+        .collect();
+    assert_eq!(times[0], 0.0, "times start at the earliest chain");
+    for pair in slices.chunks(2).collect::<Vec<_>>().windows(2) {
+        assert_eq!(
+            pair[0][1]["ts"], pair[1][0]["ts"],
+            "a segment ends exactly where the next begins"
+        );
+    }
+    assert!(
+        times.windows(2).all(|pair| pair[0] <= pair[1]),
+        "events are ordered by time"
+    );
+}
