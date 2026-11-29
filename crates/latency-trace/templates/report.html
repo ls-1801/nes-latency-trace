@@ -55,6 +55,16 @@ main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12p
 #cdf .dimmed { opacity: 0.15 !important; }
 #cdf .trace.emphasized path.js-line { stroke-width: 4px !important; }
 #gantt path.hovered { stroke: var(--text) !important; stroke-width: 2px !important; stroke-opacity: 1 !important; filter: brightness(1.3); opacity: 1 !important; }
+#gantt-frame { position: relative; }
+/* Time cursor of the single-buffer chart: drawn over the plot, the plot keeps receiving the mouse. */
+#gantt-cursor { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+#gantt-cursor .line { position: absolute; width: 0; border-left: 1px solid var(--text); }
+#gantt-cursor .line.hover { border-left: 1px dashed var(--muted); }
+#gantt-cursor .band { position: absolute; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+#gantt-cursor .tag { position: absolute; transform: translateX(-50%); white-space: nowrap; font: 11px/1.3 system-ui, sans-serif;
+  padding: 1px 5px; border-radius: 4px; background: var(--text); color: var(--card); font-variant-numeric: tabular-nums; }
+#gantt-cursor .tag.hover { background: var(--muted); }
+#gantt-cursor .tag.delta { background: var(--accent); color: #fff; }
 #open table { border-collapse: collapse; font-size: 12px; width: 100%; }
 #open td, #open th { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line); }
 #open td.age { text-align: right; font-variant-numeric: tabular-nums; }
@@ -115,8 +125,8 @@ main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12p
   </section>
   <section class="card wide">
     <h2 id="gantt-title">Single buffer</h2>
-    <p class="hint">Click a point in the latency chart.</p>
-    <div id="gantt"></div>
+    <p class="hint">Click a point in the latency chart. Drag across the chart to zoom into a time range, double-click to zoom out. Click to set marker A, click again for marker B and the time between them; Esc clears the markers.</p>
+    <div id="gantt-frame"><div id="gantt"></div><div id="gantt-cursor"></div></div>
     <p class="hint" id="gantt-note"></p>
     <div id="gantt-counters"></div>
   </section>
@@ -498,20 +508,108 @@ function renderGantt(chain) {
   const rows = bars.length, laneRows = laneOrder.length;
   const split = laneRows ? laneRows / (rows + laneRows) : 0;
   const range = activity ? [ms(activity.from), ms(activity.to)] : undefined;
+  cursor.marks = [];
+  /// Zooming changes the time axis only: the rows are fixed, so a drag selects a time range across all of them.
   Plotly.react("gantt", traces, layout({
-    barmode: "overlay", height: 90 + 24 * (rows + laneRows), shapes,
+    barmode: "overlay", height: 90 + 24 * (rows + laneRows), shapes, dragmode: "zoom",
     xaxis: {title: "ms since first data", gridcolor: css("--line"), range},
-    yaxis: {autorange: "reversed", automargin: true, dtick: 1, domain: [split ? split + 0.04 : 0, 1],
+    yaxis: {autorange: "reversed", automargin: true, dtick: 1, domain: [split ? split + 0.04 : 0, 1], fixedrange: true,
       categoryorder: "array", categoryarray: segmentOrder},
-    yaxis2: {autorange: "reversed", automargin: true, dtick: 1, domain: [0, split], visible: laneRows > 0,
+    yaxis2: {autorange: "reversed", automargin: true, dtick: 1, domain: [0, split], visible: laneRows > 0, fixedrange: true,
       categoryorder: "array", categoryarray: laneOrder},
     legend: {orientation: "h", y: 1.02, yanchor: "bottom", x: 0}, margin: {l: 16, r: 16, t: 28, b: 44},
   }), plotConfig);
   highlightHoveredRow(document.getElementById("gantt"));
+  wireTimeCursor(document.getElementById("gantt"));
+  drawTimeCursor();
   document.getElementById("gantt-note").textContent = activity
     ? "Below the buffer: what every thread of the workers it passed through did meanwhile, and their counters. Gaps on worker threads are untraced work, e.g. tasks of untraced queries. With scripts/latency_sched.sh, a CPU row under each thread shows when it ran, when it was runnable but waited for a CPU, and when another thread had asked to wake it but it was not woken yet."
     : "Thread activity and counters are exported for the slowest buffers and a sample of the others; pick one of those.";
   renderGanttCounters(chain, activity);
+}
+
+/// The counter charts under the single-buffer chart, which follow its time range.
+const ganttCounters = [];
+
+/// Time cursor of the single-buffer chart, as in VTune: a dashed line follows the mouse and shows its time; a click sets marker A, the
+/// next marker B, with their times and the time between them; a further click starts again at A. Esc clears the markers. Times are
+/// in ms on the chart's time axis. Drawn in #gantt-cursor over the plot, from the axis' own scale, so hovering does not redraw it.
+const cursor = {hover: null, marks: []};
+/// A second click within this time is a double click, which zooms out and sets no marker.
+const DOUBLE_CLICK_MS = 350;
+const fmtTime = value => `${value.toFixed(3)} ms`;
+const fmtDelta = value => (Math.abs(value) < 1 ? `Δ ${(value * 1000).toFixed(1)} µs` : `Δ ${value.toFixed(3)} ms`);
+
+function drawTimeCursor() {
+  const element = document.getElementById("gantt");
+  const overlay = document.getElementById("gantt-cursor");
+  const full = element._fullLayout;
+  if (!full || !full.xaxis) { overlay.innerHTML = ""; return; }
+  const axis = full.xaxis, box = full._size;
+  const x = value => axis._offset + axis.l2p(value);
+  const inside = value => x(value) >= box.l && x(value) <= box.l + box.w;
+  const line = (value, kind) => `<div class="line ${kind}" style="left:${x(value)}px;top:${box.t}px;height:${box.h}px"></div>`;
+  const tag = (left, top, text, kind) => `<div class="tag ${kind}" style="left:${left}px;top:${top}px">${text}</div>`;
+  let html = "";
+  const [a, b] = cursor.marks;
+  if (b !== undefined) {
+    const from = Math.max(box.l, Math.min(x(a), x(b))), to = Math.min(box.l + box.w, Math.max(x(a), x(b)));
+    if (to > from) html += `<div class="band" style="left:${from}px;width:${to - from}px;top:${box.t}px;height:${box.h}px"></div>`;
+    html += tag((x(a) + x(b)) / 2, box.t + box.h - 20, fmtDelta(b - a), "delta");
+  }
+  cursor.marks.forEach((value, index) => {
+    if (inside(value)) html += line(value, "mark") + tag(x(value), box.t + 2, `${"AB"[index]} ${fmtTime(value)}`, "mark");
+  });
+  if (cursor.hover !== null && inside(cursor.hover)) {
+    html += line(cursor.hover, "hover") + tag(x(cursor.hover), box.t + 22, fmtTime(cursor.hover), "hover");
+  }
+  overlay.innerHTML = html;
+}
+
+function wireTimeCursor(element) {
+  if (element.timeCursorWired) return;
+  element.timeCursorWired = true;
+  const frame = document.getElementById("gantt-frame");
+  /// The time under the mouse, or null outside the plot area.
+  const timeAt = event => {
+    const full = element._fullLayout;
+    if (!full || !full.xaxis) return null;
+    const rect = element.getBoundingClientRect(), box = full._size;
+    const px = event.clientX - rect.left, py = event.clientY - rect.top;
+    if (px < box.l || px > box.l + box.w || py < box.t || py > box.t + box.h) return null;
+    return full.xaxis.p2l(px - full.xaxis._offset);
+  };
+  frame.addEventListener("mousemove", event => { cursor.hover = timeAt(event); drawTimeCursor(); });
+  frame.addEventListener("mouseleave", () => { cursor.hover = null; drawTimeCursor(); });
+  /// A click sets a marker; it waits for a possible double click, which zooms out instead. Plotly covers the page while a mouse
+  /// button is down, so the end of a drag reaches the cover, not the chart, and is no click here.
+  /// Double clicks are detected here: the browser's dblclick event does not reach the chart either.
+  let down = null, pending = null, lastClick = 0;
+  frame.addEventListener("mousedown", event => { down = {x: event.clientX, y: event.clientY}; }, true);
+  frame.addEventListener("click", event => {
+    if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 3) return;
+    const now = performance.now(), double = now - lastClick < DOUBLE_CLICK_MS;
+    lastClick = now;
+    clearTimeout(pending);
+    pending = null;
+    const time = timeAt(event);
+    if (double || time === null) return;
+    pending = setTimeout(() => {
+      pending = null;
+      cursor.marks = cursor.marks.length >= 2 ? [time] : [...cursor.marks, time];
+      drawTimeCursor();
+    }, DOUBLE_CLICK_MS);
+  }, true);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && cursor.marks.length) { cursor.marks = []; drawTimeCursor(); }
+  });
+  element.on("plotly_afterplot", drawTimeCursor);
+  /// The counters under the chart show the same time range.
+  element.on("plotly_relayout", () => {
+    const range = element._fullLayout.xaxis.range.slice();
+    for (const div of ganttCounters) Plotly.relayout(div, {"xaxis.range": range});
+    drawTimeCursor();
+  });
 }
 
 /// Highlights a hovered bar and the y-axis label of its row, directly in the SVG so the chart is not redrawn.
@@ -533,6 +631,7 @@ function highlightHoveredRow(element) {
 function renderGanttCounters(chain, activity) {
   const container = document.getElementById("gantt-counters");
   container.innerHTML = "";
+  ganttCounters.length = 0;
   if (!activity) return;
   const involved = new Set(activity.lanes.map(([worker]) => DATA.workers[worker]));
   const from = chain.start + ms(activity.from), to = chain.start + ms(activity.to);
@@ -547,6 +646,7 @@ function renderGanttCounters(chain, activity) {
     const div = document.createElement("div");
     div.style.height = "120px";
     container.appendChild(div);
+    ganttCounters.push(div);
     Plotly.react(div, [{type: "scatter", mode: "lines", line: {shape: "hv", color: css("--accent")}, x: t, y: v,
       hovertemplate: "%{y} at %{x:.3f} ms<extra></extra>"}], layout({
       margin: {l: 56, r: 16, t: 22, b: 24}, showlegend: false,
