@@ -555,19 +555,27 @@ function drawTimeCursor() {
   const inside = value => x(value) >= box.l && x(value) <= box.l + box.w;
   const line = (value, kind) => `<div class="line ${kind}" style="left:${x(value)}px;top:${box.t}px;height:${box.h}px"></div>`;
   const tag = (left, top, text, kind) => `<div class="tag ${kind}" style="left:${left}px;top:${top}px">${text}</div>`;
+  /// The chart is taller than the screen, so the labels stay on the screen: the top rows (markers, the time between them, the
+  /// hover time) at the top of the visible part of the plot, the time between the markers also at its bottom.
+  const frame = document.getElementById("gantt-frame").getBoundingClientRect();
+  const ROW = 20;
+  const visibleTop = Math.max(box.t, -frame.top + 4), visibleBottom = Math.min(box.t + box.h, window.innerHeight - frame.top - 4);
+  const topRow = row => Math.min(visibleTop + 2 + row * ROW, box.t + box.h - (3 - row) * ROW);
   let html = "";
   const [a, b] = cursor.marks;
   if (b !== undefined) {
     const from = Math.max(box.l, Math.min(x(a), x(b))), to = Math.min(box.l + box.w, Math.max(x(a), x(b)));
     if (to > from) html += `<div class="band" style="left:${from}px;width:${to - from}px;top:${box.t}px;height:${box.h}px"></div>`;
-    html += tag((x(a) + x(b)) / 2, box.t + box.h - 20, fmtDelta(b - a), "delta");
+    const middle = (x(a) + x(b)) / 2;
+    html += tag(middle, topRow(1), fmtDelta(b - a), "delta");
+    if (visibleBottom - visibleTop > 4 * ROW) html += tag(middle, Math.max(visibleBottom - ROW, box.t), fmtDelta(b - a), "delta");
   }
   cursor.marks.forEach((value, index) => {
-    if (inside(value)) html += line(value, "mark") + tag(x(value), box.t + 2, `${"AB"[index]} ${fmtTime(value)}`, "mark");
+    if (inside(value)) html += line(value, "mark") + tag(x(value), topRow(0), `${"AB"[index]} ${fmtTime(value)}`, "mark");
   });
   if (cursor.hover !== null && inside(cursor.hover)) {
     const kind = cursor.edge ? "snapped" : "hover";
-    html += line(cursor.hover, kind) + tag(x(cursor.hover), box.t + 22, `${cursor.edge ? cursor.edge + " " : ""}${fmtTime(cursor.hover)}`, kind);
+    html += line(cursor.hover, kind) + tag(x(cursor.hover), topRow(2), `${cursor.edge ? cursor.edge + " " : ""}${fmtTime(cursor.hover)}`, kind);
   }
   overlay.innerHTML = html;
 }
@@ -657,6 +665,9 @@ function wireTimeCursor(element) {
     if (event.key === "Escape" && cursor.marks.length) { cursor.marks = []; drawTimeCursor(); }
   });
   element.on("plotly_afterplot", drawTimeCursor);
+  /// The labels follow the screen.
+  window.addEventListener("scroll", () => { if (cursor.marks.length || cursor.hover !== null) drawTimeCursor(); }, {passive: true});
+  window.addEventListener("resize", drawTimeCursor);
   /// The counters under the chart show the same time range.
   element.on("plotly_relayout", change => {
     if (zoomTo && change["xaxis.range[0]"] !== undefined) {
