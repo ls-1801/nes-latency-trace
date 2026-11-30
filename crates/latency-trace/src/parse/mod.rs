@@ -145,7 +145,7 @@ fn load_files(
 }
 
 /// Pairs the begins and ends of each thread into spans. Spans of one type do not overlap on a thread, so an end closes the last
-/// begin of its type. Source backpressure and buffer wait have no key; they belong to the next fill on the thread.
+/// begin of its type.
 fn load_events(
     worker: &mut Worker,
     index: usize,
@@ -155,7 +155,6 @@ fn load_events(
     let offset = worker.clock_offset;
     // (thread, event name) -> (begin, record), in the order the begins came; a repeated begin keeps its place.
     let mut opened: IndexMap<(u16, &str), (i64, Record, u8)> = IndexMap::new();
-    let mut source_waits: HashMap<u16, Stages> = HashMap::new();
     for result in file.records() {
         let (thread, event, record) = result?;
         let time = record.time as i64 + offset;
@@ -196,20 +195,26 @@ fn load_events(
                         .entry((record.key, record.pipeline))
                         .or_default()
                         .push((t0, time)),
-                    names::SOURCE_BACKPRESSURE => {
-                        source_waits.entry(thread).or_default().backpressure = Some((t0, time))
-                    }
-                    names::SOURCE_BUFFER_WAIT => {
-                        source_waits.entry(thread).or_default().buffer_wait = Some((t0, time))
-                    }
+                    names::SOURCE_IN_FLIGHT_WAIT => worker
+                        .in_flight_waits
+                        .entry((record.key, record.pipeline))
+                        .or_default()
+                        .push((t0, time)),
+                    names::DISPATCH => worker
+                        .dispatches
+                        .entry((record.key, record.pipeline))
+                        .or_default()
+                        .push((t0, time)),
                     names::SOURCE_FILL if record.key != Key::NONE => {
                         let first_data = if record.first_data != 0 {
                             record.first_data as i64 + offset
                         } else {
                             0
                         };
-                        let mut stages = source_waits.remove(&thread).unwrap_or_default();
-                        stages.fill = Some((t0, time, first_data));
+                        let mut stages = Stages {
+                            fill: Some((t0, time, first_data)),
+                            ..Stages::default()
+                        };
                         if record.arrived != 0 {
                             stages.arrived = Some(record.arrived as i64 + offset);
                         }

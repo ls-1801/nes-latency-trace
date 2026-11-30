@@ -39,7 +39,9 @@ pub mod names {
     pub const SOURCE_BACKPRESSURE: &str = "source backpressure";
     pub const SOURCE_BUFFER_WAIT: &str = "source buffer wait";
     pub const SOURCE_FILL: &str = "source fill";
+    pub const SOURCE_IN_FLIGHT_WAIT: &str = "source in-flight wait";
     pub const ENQUEUE: &str = "enqueue";
+    pub const DISPATCH: &str = "dispatch";
     pub const EXEC: &str = "exec";
     pub const TASK_QUEUE_WAIT: &str = "task queue wait";
     pub const EMIT: &str = "emit";
@@ -49,6 +51,8 @@ pub mod names {
     pub const COUNTER: &str = "counter";
     /// Gaps between the spans of a worker thread, which executes tasks of untraced queries or engine work in them.
     pub const UNTRACED_WORK: &str = "untraced work";
+    /// Time of a chain between two recorded events that no event covers.
+    pub const UNTRACED: &str = "untraced";
 }
 
 /// Category of the gaps of a worker thread in the report, after EventTrace::Category's work (0), wait (1) and other (2).
@@ -109,12 +113,9 @@ pub struct CpuInterval {
     pub waker: String,
 }
 
-/// Source stages of a buffer: backpressure and buffer wait (begin, end), the fill (begin, end, first data or 0), and when the data
-/// reached the host, if the source reports it.
+/// Source stages of a buffer: the fill (begin, end, first data or 0), and when the data reached the host, if the source reports it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stages {
-    pub backpressure: Option<(i64, i64)>,
-    pub buffer_wait: Option<(i64, i64)>,
     pub fill: Option<(i64, i64, i64)>,
     pub arrived: Option<i64>,
 }
@@ -161,6 +162,10 @@ pub struct Worker {
     /// (key, pipeline) -> its executions.
     pub execs: IndexMap<(Key, u64), Vec<Execution>>,
     pub enqueues: HashMap<(Key, u64), Vec<(i64, i64)>>,
+    /// (key, pipeline) -> [(begin, end)] of the source waiting for an in-flight slot before it enqueues the buffer.
+    pub in_flight_waits: HashMap<(Key, u64), Vec<(i64, i64)>>,
+    /// (key, pipeline) -> [(begin, end)] of a worker preparing the task after it took it from the queue.
+    pub dispatches: HashMap<(Key, u64), Vec<(i64, i64)>>,
     /// Output key -> [(time, input key, pipeline)].
     pub emits: HashMap<Key, Vec<(i64, Key, u64)>>,
     pub sources: HashMap<(Key, u64), Stages>,
