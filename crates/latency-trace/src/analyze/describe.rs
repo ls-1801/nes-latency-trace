@@ -16,9 +16,14 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-static IMPLEMENTATION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"implementation: ?(\w+)").expect("valid regex"));
+static IMPLEMENTATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"implementation: ?(\w+)|^source \d+: (\w+)").expect("valid regex")
+});
 static FIRST_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\w+").expect("valid regex"));
+static OPERATOR_LIST: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\w+:").expect("valid regex"));
+static NAMED_OPERATOR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\w+)(?:: (.*))?$").expect("valid regex"));
 static OPERATOR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^PhysicalOperator\((?:\w+::)*(\w+?)(?:PhysicalOperator)?(?:<[^()]*>)?\)(?:: (.*))?$",
@@ -37,16 +42,33 @@ pub fn query_name(description: &str) -> &str {
 /// `TCPSource` from the implementation inside a SourceThread description, else the first word of the stage description.
 pub fn short_description(description: &str) -> &str {
     if let Some(implementation) = IMPLEMENTATION.captures(description) {
-        return implementation.get(1).expect("group 1").as_str();
+        return implementation
+            .get(1)
+            .or_else(|| implementation.get(2))
+            .expect("one group matches")
+            .as_str();
     }
-    match FIRST_WORD.find(description.trim_start()) {
-        Some(word) if word.as_str() != "CompiledExecutablePipelineStage" => word.as_str(),
+    let description = description.trim_start();
+    match FIRST_WORD.find(description) {
+        Some(word)
+            if word.as_str() != "CompiledExecutablePipelineStage"
+                && !is_operator_list(description) =>
+        {
+            word.as_str()
+        }
         _ => "compiled pipeline",
     }
 }
 
+/// A compiled pipeline stage of current workers lists its operators as `Name: description`, separated by tabs.
+fn is_operator_list(description: &str) -> bool {
+    description.contains('\t') || OPERATOR_LIST.is_match(description)
+}
+
 /// The operators a compiled pipeline stage lists, from the scan to the emit, as (name, what it computes or "") pairs, e.g.
-/// ("Map", "MAP(...)"). Operators are separated by tabs, or by " -> " in traces of workers that did not describe them yet.
+/// ("Map", "ID + 1 as ID"). Current workers write `Name: description` separated by tabs. Older ones wrapped the stage in
+/// `CompiledExecutablePipelineStage(...)` and each operator in `PhysicalOperator(NES::...PhysicalOperator)`, separated by tabs
+/// or, before they described operators, by " -> ".
 pub fn operators(description: &str) -> Vec<(String, String)> {
     let body = description.trim();
     let body = body
@@ -61,7 +83,12 @@ pub fn operators(description: &str) -> Vec<(String, String)> {
     parts
         .into_iter()
         .filter_map(|part| {
-            let found = OPERATOR.captures(part.trim())?;
+            let part = part.trim();
+            let found = if part.starts_with("PhysicalOperator(") {
+                OPERATOR.captures(part)?
+            } else {
+                NAMED_OPERATOR.captures(part)?
+            };
             Some((
                 found[1].to_string(),
                 found
@@ -70,4 +97,67 @@ pub fn operators(description: &str) -> Vec<(String, String)> {
             ))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operators_of_current_workers() {
+        let stage = "Scan: CSV\tMap: ID + 1 as ID\tMap: TIMESTAMP\tEmit: NATIVE";
+        assert_eq!(
+            operators(stage),
+            vec![
+                ("Scan".to_string(), "CSV".to_string()),
+                ("Map".to_string(), "ID + 1 as ID".to_string()),
+                ("Map".to_string(), "TIMESTAMP".to_string()),
+                ("Emit".to_string(), "NATIVE".to_string()),
+            ]
+        );
+        assert_eq!(
+            operators("AggregationProbe: WINDOW AGG(A_COUNT as Count())\tMap\tEmit: CSV"),
+            vec![
+                (
+                    "AggregationProbe".to_string(),
+                    "WINDOW AGG(A_COUNT as Count())".to_string()
+                ),
+                ("Map".to_string(), String::new()),
+                ("Emit".to_string(), "CSV".to_string()),
+            ]
+        );
+        assert_eq!(short_description(stage), "compiled pipeline");
+        assert_eq!(short_description("Scan: NATIVE"), "compiled pipeline");
+    }
+
+    #[test]
+    fn operators_of_older_workers() {
+        let stage = "CompiledExecutablePipelineStage(PhysicalOperator(NES::ScanPhysicalOperator): CSV\tPhysicalOperator(NES::SelectionPhysicalOperator): SELECTION(ID = 1))";
+        assert_eq!(
+            operators(stage),
+            vec![
+                ("Scan".to_string(), "CSV".to_string()),
+                ("Selection".to_string(), "SELECTION(ID = 1)".to_string()),
+            ]
+        );
+        assert_eq!(short_description(stage), "compiled pipeline");
+    }
+
+    #[test]
+    fn sources_and_sinks() {
+        assert_eq!(
+            short_description("source 2: FileSource(filepath: a.csv, totalNumBytesRead: 0)"),
+            "FileSource"
+        );
+        assert_eq!(
+            short_description(
+                " SourceThread(  originId: 2  source implementation:TCPSource(host: x))"
+            ),
+            "TCPSource"
+        );
+        assert_eq!(
+            short_description("NetworkSink(connectionId: sink-node:9090, channelId: c)"),
+            "NetworkSink"
+        );
+    }
 }
