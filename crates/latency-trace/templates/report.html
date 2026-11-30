@@ -517,7 +517,8 @@ function renderGantt(chain) {
   /// Zooming changes the time axis only: the rows are fixed, so a drag selects a time range across all of them.
   Plotly.react("gantt", traces, layout({
     barmode: "overlay", height: 90 + 24 * (rows + laneRows), shapes, dragmode: "zoom",
-    xaxis: {title: "ms since first data", gridcolor: css("--line"), range},
+    /// The time axis sits below the lowest chart, so its labels do not overlap the thread lanes.
+    xaxis: {title: "ms since first data", gridcolor: css("--line"), range, anchor: laneRows ? "y2" : "y"},
     yaxis: {autorange: "reversed", automargin: true, dtick: 1, domain: [split ? split + 0.04 : 0, 1], fixedrange: true,
       categoryorder: "array", categoryarray: segmentOrder},
     yaxis2: {autorange: "reversed", automargin: true, dtick: 1, domain: [0, split], visible: laneRows > 0, fixedrange: true,
