@@ -240,33 +240,6 @@ fn walk(
         return Ok(before);
     }
 
-    if let Some(pipe) = worker.pipe_fed.get(&pipeline)
-        && let Some(&(received, upstream)) = worker.pipe_receives.get(&(key, pipeline))
-    {
-        // The pipe source copied the buffer the pipe sink of the writing query handed over, so the chain continues there.
-        let sink = worker.pipe_sinks.get(pipe).copied().ok_or(Incomplete)?;
-        let (_, emitted, _) = stages.and_then(|stages| stages.fill).ok_or(Incomplete)?;
-        // A full pipe holds the buffer in the pipe sink until a later execution of the sink delivers it.
-        let sink_execs = worker
-            .execs
-            .get(&(upstream, sink))
-            .map_or(&[][..], Vec::as_slice);
-        let written = latest(sink_execs, received, |e| e.0)?.1.min(received);
-        let mut before = walk(trace, w, upstream, sink, written, tasks)?;
-        before.extend([
-            segment(format!("pipe {pipe}"), written, received, &source),
-            segment(
-                format!("pipe source copy {label}"),
-                received,
-                emitted,
-                &source,
-            ),
-        ]);
-        before.extend(in_flight_wait(emitted));
-        before.extend(segments);
-        return Ok(before);
-    }
-
     // Without an Emit link the buffer was produced outside of a task, e.g. a window flushed at end of stream.
     let Some(stages) = stages.filter(|_| worker.source_fed.contains(&pipeline)) else {
         return Err(Incomplete);
@@ -437,9 +410,7 @@ pub fn stitch(trace: &Trace, skip_warmup: bool, keep_warmup: bool) -> Stitched {
             .pipelines
             .iter()
             .filter(|&(&pipeline, (successors, _))| {
-                successors.is_empty()
-                    && !worker.is_network_sink(pipeline)
-                    && !worker.is_pipe_sink(pipeline)
+                successors.is_empty() && !worker.is_network_sink(pipeline)
             })
             .map(|(&pipeline, _)| pipeline)
             .collect();

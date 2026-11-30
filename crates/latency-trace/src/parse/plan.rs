@@ -27,12 +27,8 @@ use crate::model::{PlanSource, Worker, channel_tag};
 
 static NETWORK_SOURCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"NetworkSource\(([^)]+)\)").expect("valid regex"));
-static PIPE_SOURCE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"PipeSource\(pipe_name=([^)]+)\)").expect("valid regex"));
 static CHANNEL_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"channelId: ([\w-]+)").expect("valid regex"));
-static PIPE_SINK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^PipeSink\(pipe_name=([^)]+)\)").expect("valid regex"));
 
 fn successors(text: &str) -> Vec<u64> {
     if text == "-" {
@@ -92,12 +88,6 @@ pub fn apply(text: &str, worker: &mut Worker) {
                             .source_channels
                             .extend(next.iter().map(|&successor| (successor, tag)));
                     }
-                    if let Some(pipe) = PIPE_SOURCE.captures(&description) {
-                        worker.pipe_fed.extend(
-                            next.iter()
-                                .map(|&successor| (successor, pipe[1].to_string())),
-                        );
-                    }
                     worker.plan_sources.push(PlanSource {
                         successors: next,
                         description,
@@ -112,9 +102,6 @@ pub fn apply(text: &str, worker: &mut Worker) {
                     worker
                         .sink_channels
                         .insert(pipeline, channel_tag(&channel[1]));
-                }
-                if let Some(pipe) = PIPE_SINK.captures(&description) {
-                    worker.pipe_sinks.insert(pipe[1].to_string(), pipeline);
                 }
                 worker.queries.insert(pipeline, query.clone());
                 worker.instances.insert(pipeline, instance);

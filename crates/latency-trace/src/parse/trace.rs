@@ -44,7 +44,6 @@ pub struct Record {
     pub key: Key,
     pub output: Key,
     pub input: Key,
-    pub upstream: Key,
     pub pipeline: u64,
     pub tuples: u64,
     pub first_data: u64,
@@ -66,7 +65,6 @@ enum Slot {
     Key,
     Output,
     Input,
-    Upstream,
     Pipeline,
     Tuples,
     FirstData,
@@ -89,7 +87,6 @@ impl Slot {
             "key" => Slot::Key,
             "output" => Slot::Output,
             "input" => Slot::Input,
-            "upstream" => Slot::Upstream,
             "pipeline" => Slot::Pipeline,
             "tuples" => Slot::Tuples,
             "firstData" => Slot::FirstData,
@@ -250,7 +247,7 @@ impl<'a> TraceFile<'a> {
         for &(slot, field_offset) in &event.fields {
             let at = payload + field_offset;
             match slot {
-                Slot::Key | Slot::Output | Slot::Input | Slot::Upstream => {
+                Slot::Key | Slot::Output | Slot::Input => {
                     let key = Key(
                         u64_at(data, at)?,
                         u64_at(data, at + 8)?,
@@ -259,8 +256,7 @@ impl<'a> TraceFile<'a> {
                     match slot {
                         Slot::Key => record.key = key,
                         Slot::Output => record.output = key,
-                        Slot::Input => record.input = key,
-                        _ => record.upstream = key,
+                        _ => record.input = key,
                     }
                 }
                 Slot::Value => record.value = u64_at(data, at)? as i64,

@@ -47,7 +47,6 @@ pub mod names {
     pub const EMIT: &str = "emit";
     pub const NET_SEND: &str = "net send";
     pub const NET_RECV: &str = "net recv";
-    pub const PIPE_RECV: &str = "pipe recv";
     pub const COUNTER: &str = "counter";
     /// Gaps between the spans of a worker thread, which executes tasks of untraced queries or engine work in them.
     pub const UNTRACED_WORK: &str = "untraced work";
@@ -191,12 +190,6 @@ pub struct Worker {
     pub cpu: HashMap<u16, Vec<CpuInterval>>,
     /// Pipeline fed by a network source -> channel tag.
     pub source_channels: HashMap<u64, u64>,
-    /// Pipe name -> pipe sink pipeline.
-    pub pipe_sinks: IndexMap<String, u64>,
-    /// Pipeline fed by a pipe source -> pipe name.
-    pub pipe_fed: HashMap<u64, String>,
-    /// (key, pipeline) -> (when the pipe source received the buffer, key the buffer had in the writing query).
-    pub pipe_receives: HashMap<(Key, u64), (i64, Key)>,
     pub counter_names: HashMap<u64, String>,
     /// Counter id -> [(time, value)], recorded on change.
     pub counters: IndexMap<u64, Vec<(i64, i64)>>,
@@ -220,10 +213,6 @@ impl Worker {
         self.pipelines
             .get(&pipeline)
             .is_some_and(|(_, description)| description.starts_with("NetworkSink"))
-    }
-
-    pub fn is_pipe_sink(&self, pipeline: u64) -> bool {
-        self.pipe_sinks.values().any(|&sink| sink == pipeline)
     }
 
     pub fn host(&self) -> &str {

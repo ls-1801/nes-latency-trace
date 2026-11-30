@@ -79,48 +79,37 @@ const TYPES: &[EventType] = &[
     ("net acked", 12, 2, &[("key", 'k'), ("channel", 'u')]),
     ("net decoded", 13, 2, &[("key", 'k'), ("channel", 'u')]),
     ("net queued", 14, 2, &[("key", 'k'), ("channel", 'u')]),
-    (
-        "pipe recv",
-        15,
-        2,
-        &[
-            ("key", 'k'),
-            ("upstream", 'k'),
-            ("pipeline", 'u'),
-            ("received", 'u'),
-        ],
-    ),
-    ("system submit query", 16, 2, &[("query", 'u')]),
-    ("system start query", 17, 2, &[("query", 'u')]),
-    ("system stop query", 18, 2, &[("query", 'u')]),
-    ("query start", 19, 2, &[("query", 'u'), ("thread", 'u')]),
+    ("system submit query", 15, 2, &[("query", 'u')]),
+    ("system start query", 16, 2, &[("query", 'u')]),
+    ("system stop query", 17, 2, &[("query", 'u')]),
+    ("query start", 18, 2, &[("query", 'u'), ("thread", 'u')]),
     (
         "query stop request",
-        20,
+        19,
         2,
         &[("query", 'u'), ("thread", 'u')],
     ),
     (
         "query stop",
-        21,
+        20,
         2,
         &[("query", 'u'), ("thread", 'u'), ("failed", 'u')],
     ),
     (
         "pipeline start",
-        22,
+        21,
         2,
         &[("query", 'u'), ("pipeline", 'u'), ("thread", 'u')],
     ),
     (
         "pipeline stop",
-        23,
+        22,
         2,
         &[("query", 'u'), ("pipeline", 'u'), ("thread", 'u')],
     ),
     (
         "task start",
-        24,
+        23,
         2,
         &[
             ("query", 'u'),
@@ -132,7 +121,7 @@ const TYPES: &[EventType] = &[
     ),
     (
         "task complete",
-        25,
+        24,
         2,
         &[
             ("query", 'u'),
@@ -143,7 +132,7 @@ const TYPES: &[EventType] = &[
     ),
     (
         "task emit",
-        26,
+        25,
         2,
         &[
             ("query", 'u'),
@@ -156,7 +145,7 @@ const TYPES: &[EventType] = &[
     ),
     (
         "task expired",
-        27,
+        26,
         2,
         &[
             ("query", 'u'),
@@ -167,11 +156,11 @@ const TYPES: &[EventType] = &[
     ),
     (
         "source in-flight wait",
-        28,
+        27,
         1,
         &[("key", 'k'), ("pipeline", 'u')],
     ),
-    ("dispatch", 29, 2, &[("key", 'k'), ("pipeline", 'u')]),
+    ("dispatch", 28, 2, &[("key", 'k'), ("pipeline", 'u')]),
 ];
 
 #[derive(Clone, Copy, Debug)]

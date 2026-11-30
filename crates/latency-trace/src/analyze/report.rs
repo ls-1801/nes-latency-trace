@@ -30,8 +30,6 @@ const ACTIVITY_SAMPLED: usize = 200;
 
 static NETWORK_SOURCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"NetworkSource\(([^)]+)\)").expect("valid regex"));
-static PIPE_SOURCE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"PipeSource\(pipe_name=([^)]+)\)").expect("valid regex"));
 static CHANNEL_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"channelId: ([\w-]+)").expect("valid regex"));
 
@@ -252,8 +250,7 @@ pub fn analyze(trace: &Trace, chains: &[Chain]) -> AnalysisData {
     }
 }
 
-/// The query instances, (worker, number in its plan file), that the chains passed through, including those that wrote the
-/// chains' buffers into a pipe.
+/// The query instances, (worker, number in its plan file), that the chains passed through.
 fn chain_instances(chains: &[Chain], trace: &Trace) -> HashSet<(usize, Option<i64>)> {
     chains
         .iter()
@@ -272,7 +269,6 @@ fn chain_instances(chains: &[Chain], trace: &Trace) -> HashSet<(usize, Option<i6
 fn graph(trace: &Trace, instances: &HashSet<(usize, Option<i64>)>) -> Graph {
     let mut graph = Graph::default();
     let mut channels: HashMap<String, String> = HashMap::new();
-    let mut pipes: HashMap<(usize, String), Vec<String>> = HashMap::new();
     let shown = |w: usize, worker: &Worker| -> HashSet<u64> {
         worker
             .pipelines
@@ -361,12 +357,6 @@ fn graph(trace: &Trace, instances: &HashSet<(usize, Option<i64>)>) -> Graph {
                 if let Some(channel) = &network {
                     channels.insert(channel[1].to_string(), node.clone());
                 }
-                if let Some(pipe) = PIPE_SOURCE.captures(description) {
-                    pipes
-                        .entry((w, pipe[1].to_string()))
-                        .or_default()
-                        .push(node.clone());
-                }
             }
         }
     }
@@ -386,18 +376,6 @@ fn graph(trace: &Trace, instances: &HashSet<(usize, Option<i64>)>) -> Graph {
                     to: source.clone(),
                     network: Some(true),
                 });
-            }
-        }
-        for (name, &sink) in &worker.pipe_sinks {
-            if shown.contains(&sink) {
-                for source in pipes.get(&(w, name.clone())).map_or(&[][..], Vec::as_slice) {
-                    graph.edges.push(GraphEdge {
-                        from: pipeline_node(worker, sink),
-                        to: source.clone(),
-                        id: None,
-                        network: None,
-                    });
-                }
             }
         }
     }

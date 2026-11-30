@@ -255,16 +255,6 @@ fn load_events(
                     .receives
                     .insert((record.key, record.pipeline), received);
             }
-            names::PIPE_RECV => {
-                let received = if record.received != 0 {
-                    record.received as i64 + offset
-                } else {
-                    time
-                };
-                worker
-                    .pipe_receives
-                    .insert((record.key, record.pipeline), (received, record.upstream));
-            }
             names::COUNTER => worker
                 .counters
                 .entry(record.counter)
