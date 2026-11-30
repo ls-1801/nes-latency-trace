@@ -28,6 +28,8 @@ pub const SOURCE_BACKPRESSURE: &str = "source backpressure";
 pub const SOURCE_BUFFER_WAIT: &str = "source buffer wait";
 pub const SOURCE_FILL: &str = "source fill";
 pub const ENQUEUE: &str = "enqueue";
+pub const SOURCE_IN_FLIGHT_WAIT: &str = "source in-flight wait";
+pub const DISPATCH: &str = "dispatch";
 pub const EXEC: &str = "exec";
 pub const TASK_QUEUE_WAIT: &str = "task queue wait";
 pub const EMIT: &str = "emit";
@@ -163,6 +165,13 @@ const TYPES: &[EventType] = &[
             ("thread", 'u'),
         ],
     ),
+    (
+        "source in-flight wait",
+        28,
+        1,
+        &[("key", 'k'), ("pipeline", 'u')],
+    ),
+    ("dispatch", 29, 2, &[("key", 'k'), ("pipeline", 'u')]),
 ];
 
 #[derive(Clone, Copy, Debug)]

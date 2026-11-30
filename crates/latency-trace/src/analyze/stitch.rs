@@ -17,11 +17,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::model::{Key, NetStep, Trace, Worker};
-
-/// A source that reports first data within this many ns of starting the fill found the data already waiting, so the data also
-/// waited through the preceding backpressure and buffer acquisition.
-const DATA_WAS_WAITING_NS: i64 = 50_000;
+use crate::model::{Key, NetStep, Trace, Worker, names};
 
 /// A stage of a buffer's way: its name, begin and end, and the node of the report's graph it belongs to (a pipeline, a source, or a
 /// network edge).
@@ -38,7 +34,7 @@ pub struct Chain {
     pub key: Key,
     /// Sinks receive formatted output, so a sink buffer's tuple count is the number of bytes it holds.
     pub bytes: u64,
-    /// Contiguous: each segment begins where the previous one ended.
+    /// Contiguous: each segment begins where the previous one ended. Untraced segments cover the time that no event covers.
     pub segments: Vec<Segment>,
     pub query: String,
     pub warmup: bool,
@@ -97,7 +93,8 @@ fn segment(name: impl Into<String>, t0: i64, t1: i64, node: &str) -> Segment {
 }
 
 /// Segments from the source buffer of `key` until `pipeline` of worker `w` finished with it at `end`. Adds every task on the way to
-/// `tasks`.
+/// `tasks`. Every segment is a recorded span or lies between two recorded events of the buffer; `stitch` marks the time between
+/// segments as untraced.
 fn walk(
     trace: &Trace,
     w: usize,
@@ -113,34 +110,64 @@ fn walk(
         .get(&(key, pipeline))
         .map_or(&[][..], Vec::as_slice);
     let label = worker.label(pipeline);
-    let (execution, name) = if worker.is_network_sink(pipeline) {
-        // A full network channel repeats the sink task; the first execution is when the buffer reached the sink.
+    let node = pipeline_node(worker, pipeline);
+    let (execution, executed) = if worker.is_network_sink(pipeline) {
+        // The first execution with the buffer. When the channel is full, the sink keeps the buffer and a later execution sends it
+        // at `end`.
         let first = execs
             .iter()
             .filter(|e| e.0 <= end)
             .min()
             .copied()
             .ok_or(Incomplete)?;
-        (first, format!("network sink + retries {label}"))
+        let executed = if end <= first.1 {
+            vec![segment(format!("exec {label}"), first.0, end, &node)]
+        } else {
+            vec![
+                segment(format!("exec {label}"), first.0, first.1, &node),
+                segment(
+                    format!("network sink backpressure {label}"),
+                    first.1,
+                    end,
+                    &node,
+                ),
+            ]
+        };
+        (first, executed)
     } else {
-        (latest(execs, end, |e| e.0)?, format!("exec {label}"))
+        let execution = latest(execs, end, |e| e.0)?;
+        (
+            execution,
+            vec![segment(format!("exec {label}"), execution.0, end, &node)],
+        )
     };
     let enqueues = worker
         .enqueues
         .get(&(key, pipeline))
         .map_or(&[][..], Vec::as_slice);
     let enqueue = latest(enqueues, execution.0, |e| e.0)?;
-    let node = pipeline_node(worker, pipeline);
-    // A worker can start the task before the enqueuing thread returns from the enqueue call, e.g. when the enqueuing thread loses
-    // its CPU after waking the worker. The enqueue then ends where the execution begins.
-    let queued = enqueue.1.min(execution.0);
-    // The handoff starts where the previous segment ended, e.g. a statistic listener between emit and enqueue.
-    let segments = vec![
-        segment(format!("handoff {label}"), enqueue.0, enqueue.0, &node),
+    let dispatch = worker
+        .dispatches
+        .get(&(key, pipeline))
+        .and_then(|dispatches| latest(dispatches, execution.0, |d| d.0).ok())
+        .filter(|d| d.0 >= enqueue.0);
+    let taken = dispatch.map_or(execution.0, |d| d.0);
+    // A worker can take the task before the enqueuing thread returns from the enqueue call, e.g. when the enqueuing thread loses
+    // its CPU after waking the worker. The buffer stops waiting when the worker takes it.
+    let queued = enqueue.1.min(taken);
+    let mut segments = vec![
         segment(format!("enqueue {label}"), enqueue.0, queued, &node),
-        segment(format!("queue {label}"), queued, execution.0, &node),
-        segment(name, execution.0, end, &node),
+        segment(format!("queue {label}"), queued, taken, &node),
     ];
+    if let Some(dispatch) = dispatch {
+        segments.push(segment(
+            format!("dispatch {label}"),
+            dispatch.0,
+            dispatch.1,
+            &node,
+        ));
+    }
+    segments.extend(executed);
 
     let empty = HashSet::new();
     let predecessors = worker.predecessors.get(&pipeline).unwrap_or(&empty);
@@ -157,6 +184,17 @@ fn walk(
         before.extend(segments);
         return Ok(before);
     }
+
+    let stages = worker.sources.get(&(key, pipeline));
+    let source = source_node(worker, pipeline);
+    let in_flight_wait = |emitted: i64| {
+        worker
+            .in_flight_waits
+            .get(&(key, pipeline))
+            .and_then(|waits| latest(waits, enqueue.0, |wait| wait.0).ok())
+            .filter(|wait| wait.0 >= emitted)
+            .map(|wait| segment("source in-flight wait", wait.0, wait.1, &source))
+    };
 
     if worker.network_fed.contains(&pipeline)
         && let Some(&received) = worker.receives.get(&(key, pipeline))
@@ -175,7 +213,6 @@ fn walk(
             .find(|&(_, &tag)| tag == channel)
             .map(|(&sink, _)| sink)
             .ok_or(Incomplete)?;
-        let source = source_node(worker, pipeline);
         let edge = format!("{}>{source}", pipeline_node(sender, sink));
         let mut hop = network_hop(
             sender,
@@ -187,19 +224,22 @@ fn walk(
             &edge,
             &sender.label(sink),
         );
-        hop.push(segment(
-            format!("network source to engine {label}"),
-            received,
-            enqueue.0,
-            &source,
-        ));
+        // The network source records the receive and the end of its fill together, so both exist for a traced buffer.
+        if let Some((_, emitted, _)) = stages.and_then(|stages| stages.fill) {
+            hop.push(segment(
+                format!("network source fill {label}"),
+                received,
+                emitted,
+                &source,
+            ));
+            hop.extend(in_flight_wait(emitted));
+        }
         let mut before = walk(trace, s, key, sink, sent, tasks)?;
         before.extend(hop);
         before.extend(segments);
         return Ok(before);
     }
 
-    let stages = worker.sources.get(&(key, pipeline));
     if let Some(pipe) = worker.pipe_fed.get(&pipeline)
         && let Some(&(received, upstream)) = worker.pipe_receives.get(&(key, pipeline))
     {
@@ -212,18 +252,17 @@ fn walk(
             .get(&(upstream, sink))
             .map_or(&[][..], Vec::as_slice);
         let written = latest(sink_execs, received, |e| e.0)?.1.min(received);
-        let node = source_node(worker, pipeline);
         let mut before = walk(trace, w, upstream, sink, written, tasks)?;
         before.extend([
-            segment(format!("pipe {pipe}"), written, received, &node),
+            segment(format!("pipe {pipe}"), written, received, &source),
             segment(
                 format!("pipe source copy {label}"),
                 received,
                 emitted,
-                &node,
+                &source,
             ),
-            segment("source in-flight limit", emitted, enqueue.0, &node),
         ]);
+        before.extend(in_flight_wait(emitted));
         before.extend(segments);
         return Ok(before);
     }
@@ -235,41 +274,24 @@ fn walk(
     let Some((fill_start, emitted, first_data)) = stages.fill else {
         return Err(Incomplete);
     };
-    let node = source_node(worker, pipeline);
-    let mut source = if first_data != 0 && first_data - fill_start > DATA_WAS_WAITING_NS {
-        vec![segment(
-            "source fill (batching)",
-            first_data,
-            emitted,
-            &node,
-        )]
-    } else if first_data != 0 {
-        let (Some(backpressure), Some(buffer)) = (stages.backpressure, stages.buffer_wait) else {
-            return Err(Incomplete);
-        };
-        vec![
-            segment("source backpressure", backpressure.0, backpressure.1, &node),
-            segment("source buffer wait", backpressure.1, buffer.1, &node),
-            segment("source fill (batching)", buffer.1, emitted, &node),
-        ]
+    // The buffer exists from when the source got its first data. A source that does not report it starts at the fill.
+    let start = if first_data != 0 {
+        first_data
     } else {
-        vec![segment(
-            "source fill (batching)",
-            fill_start,
-            emitted,
-            &node,
-        )]
+        fill_start
     };
+    let mut source_segments = Vec::new();
     // Data that reached the host before the source got it waited for the source, e.g. in a driver's or the kernel's queue.
     if first_data != 0
         && let Some(arrived) = stages.arrived
-        && arrived < source[0].t0
+        && arrived < start
     {
-        source.insert(0, segment("source receive", arrived, source[0].t0, &node));
+        source_segments.push(segment("source receive", arrived, start, &source));
     }
-    source.push(segment("source in-flight limit", emitted, enqueue.0, &node));
-    source.extend(segments);
-    Ok(source)
+    source_segments.push(segment("source fill", start, emitted, &source));
+    source_segments.extend(in_flight_wait(emitted));
+    source_segments.extend(segments);
+    Ok(source_segments)
 }
 
 /// Segments from NetSend on the sender to the network source taking the buffer on the receiver. Without the network layer's
@@ -367,6 +389,31 @@ pub fn warmup_end(trace: &Trace) -> i64 {
     first.values().map(|&(_, end)| end).max().unwrap_or(0)
 }
 
+/// Makes the segments contiguous. Time that no segment covers becomes an untraced segment, so a stall without an event shows as
+/// such and not as part of a named stage. A segment that begins before the previous one ended overlaps it, e.g. an execution
+/// that began before the enqueuing thread returned; the overlap counts once, for the earlier segment.
+fn contiguous(segments: Vec<Segment>) -> Vec<Segment> {
+    let mut previous = segments[0].t0;
+    let mut stitched = Vec::with_capacity(segments.len());
+    for segment in segments {
+        let t0 = segment.t0.max(previous);
+        if t0 > previous {
+            stitched.push(Segment {
+                name: names::UNTRACED.to_string(),
+                t0: previous,
+                t1: t0,
+                node: segment.node.clone(),
+            });
+        }
+        let t1 = segment.t1.max(t0);
+        if t1 > t0 {
+            stitched.push(Segment { t0, t1, ..segment });
+        }
+        previous = t1;
+    }
+    stitched
+}
+
 #[derive(Debug, Default)]
 pub struct Stitched {
     pub chains: Vec<Chain>,
@@ -414,25 +461,7 @@ pub fn stitch(trace: &Trace, skip_warmup: bool, keep_warmup: bool) -> Stitched {
                     result.warmup += 1;
                     continue;
                 }
-                // Consecutive segments share their boundary; rounding gaps go to the later segment.
-                let mut previous = began;
-                let stitched: Vec<Segment> = segments
-                    .into_iter()
-                    .map(|segment| {
-                        let t0 = previous;
-                        previous = previous.max(segment.t1);
-                        Segment {
-                            t0,
-                            t1: previous,
-                            ..segment
-                        }
-                    })
-                    // Sub-microsecond handoffs and enqueues only clutter the charts.
-                    .filter(|s| {
-                        s.t1 - s.t0 >= 1000
-                            || !(s.name.starts_with("handoff") || s.name.starts_with("enqueue"))
-                    })
-                    .collect();
+                let stitched = contiguous(segments);
                 result.chains.push(Chain {
                     key,
                     bytes: size,

@@ -148,17 +148,20 @@ const GROUPS = [
   ["source", s => s.startsWith("source")],
   ["network", s => s.startsWith("net ") || s.startsWith("network source") || /^network P/.test(s)],
   ["network sink", s => s.startsWith("network sink")],
-  ["waiting", s => /^(queue|enqueue|handoff) /.test(s)],
-  ["executing", s => s.startsWith("exec ")],
+  ["waiting", s => /^(queue|enqueue) /.test(s)],
+  ["executing", s => /^(exec|dispatch) /.test(s)],
+  ["untraced", s => s === "untraced"],
 ];
-const GROUP_COLORS = {"source": "#d9774f", "network": "#6e62c9", "network sink": "#9a8fd6", "waiting": "#d9a23a", "executing": "#3b7dd8"};
+const GROUP_COLORS = {"source": "#d9774f", "network": "#6e62c9", "network sink": "#9a8fd6", "waiting": "#d9a23a", "executing": "#3b7dd8", "untraced": "#5f5e5a"};
 const groupOf = stage => (GROUPS.find(([, test]) => test(DATA.stages[stage])) || ["other"])[0];
 /// Stages of the same kind share a color in every chart: executions blue, waits in the engine amber, the network violet, sources
 /// orange. Lighter shades are the waits within a kind.
 const STAGE_KINDS = [
+  [s => s === "untraced", "#5f5e5a"],
   [s => s.startsWith("exec "), "#3b7dd8"],
+  [s => s.startsWith("dispatch "), "#8fb3e8"],
   [s => s.startsWith("queue "), "#d9a23a"],
-  [s => s.startsWith("enqueue ") || s.startsWith("handoff "), "#e8c57f"],
+  [s => s.startsWith("enqueue "), "#e8c57f"],
   [s => s.startsWith("network sink"), "#9a8fd6"],
   [s => s.startsWith("net sender queue") || s.startsWith("net receiver"), "#b3abe3"],
   [s => s.startsWith("net ") || /^network P/.test(s), "#6e62c9"],
@@ -426,7 +429,7 @@ function highlightStageLines(element) {
 /// Short names of the worker processes, in the order of DATA.workers.
 const workerLabel = name => `W${DATA.workers.indexOf(name) + 1}`;
 const nodeWorkers = node => DATA.nodes[node].split(">").map(part => workerLabel(part.split("/")[0])).join("→");
-const SPAN_COLORS = {"exec": "#3b7dd8", "task queue wait": "#c9c7bf", "untraced work": "#5f5e5a", "enqueue": "#e8c57f"};
+const SPAN_COLORS = {"exec": "#3b7dd8", "dispatch": "#8fb3e8", "task queue wait": "#c9c7bf", "untraced work": "#5f5e5a", "enqueue": "#e8c57f"};
 const CPU_COLORS = ["#3fa34d", "#d0503b", "#e3b23c"];
 const spanColor = name => SPAN_COLORS[name] || (name.startsWith("source fill") ? "#d9774f" : name.startsWith("source") ? "#eab59b" : "#9a8fd6");
 

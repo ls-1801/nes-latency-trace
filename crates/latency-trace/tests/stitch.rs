@@ -173,7 +173,7 @@ fn a_buffer_is_followed_across_two_workers() {
         "the buffer in flight when tracing began is incomplete"
     );
     let chain = &stitched.chains[0];
-    assert_eq!(chain.segments[0].name, "source fill (batching)");
+    assert_eq!(chain.segments[0].name, "source fill");
     let durations: HashMap<&str, i64> = chain
         .segments
         .iter()
@@ -216,12 +216,6 @@ fn a_buffer_is_followed_across_two_workers() {
     );
     assert_eq!(chain.total(), 700 * us_);
 
-    let a = &trace.workers[0];
-    assert_eq!(
-        a.sources[&(RAW, 1)].backpressure,
-        Some((0, 10 * us_)),
-        "keyless waits belong to the next fill"
-    );
     assert_eq!(
         counter_series(&trace),
         vec![(
@@ -405,6 +399,15 @@ fn a_chain_continues_through_a_pipe_into_the_writing_query() {
         140 * US,
     ));
     events.extend(span(
+        SOURCE_IN_FLIGHT_WAIT,
+        downstream,
+        160 * US,
+        170 * US,
+        2,
+        PIPE_SOURCE,
+        0,
+    ));
+    events.extend(span(
         ENQUEUE,
         downstream,
         170 * US,
@@ -440,7 +443,7 @@ fn a_chain_continues_through_a_pipe_into_the_writing_query() {
     assert_eq!(
         (
             durations["pipe source copy P2 PrintSink"],
-            durations["source in-flight limit"]
+            durations["source in-flight wait"]
         ),
         (20, 10)
     );
@@ -497,10 +500,7 @@ fn data_that_waited_before_the_source_got_it_is_source_receive() {
         .map(|s| (s.name.as_str(), us(s.t1 - s.t0)))
         .collect();
     assert_eq!(
-        (
-            durations["source receive"],
-            durations["source fill (batching)"]
-        ),
+        (durations["source receive"], durations["source fill"]),
         (150, 50)
     );
     assert_eq!(
@@ -541,5 +541,151 @@ fn operators_and_what_they_compute_are_read_from_the_stage_description() {
             "  SourceThread(   originId: 2   source implementation:NetworkSource(abc))"
         ),
         "NetworkSource"
+    );
+}
+
+/// Segments of the only chain of a one-worker trace with one source feeding `pipeline 1 - PrintSink`, as (name, duration in us).
+fn one_chain(name: &str, events: &[Ev]) -> Vec<(String, i64)> {
+    let dir = TempDir::new(name);
+    write(
+        dir.path(),
+        1,
+        0,
+        0,
+        "query q(distributed=Q)\nsource 1 1 GeneratorSource\npipeline 1 - PrintSink\n",
+        events,
+        "host",
+    );
+    let stitched = stitch(&load(dir.path()), false, false);
+    assert_eq!((stitched.incomplete, stitched.chains.len()), (0, 1));
+    stitched.chains[0]
+        .segments
+        .iter()
+        .map(|s| (s.name.clone(), us(s.t1 - s.t0)))
+        .collect()
+}
+
+fn named(segments: &[(&str, i64)]) -> Vec<(String, i64)> {
+    segments
+        .iter()
+        .map(|&(name, d)| (name.to_string(), d))
+        .collect()
+}
+
+#[test]
+fn time_that_no_event_covers_is_untraced() {
+    // The source waits 100us for an in-flight slot, but this trace has no span for the wait.
+    let key = Key(1, 1, 1);
+    let mut events = vec![
+        begin_keyless(SOURCE_FILL, 0, SOURCE),
+        end(SOURCE_FILL, 10 * US, SOURCE, key, 1, 0),
+    ];
+    events.extend(span(ENQUEUE, key, 110 * US, 115 * US, 1, SOURCE, 0));
+    events.extend(span(EXEC, key, 120 * US, 130 * US, 1, ENGINE, 28));
+    assert_eq!(
+        one_chain("untraced", &events),
+        named(&[
+            ("source fill", 10),
+            ("untraced", 100),
+            ("enqueue P1 PrintSink", 5),
+            ("queue P1 PrintSink", 5),
+            ("exec P1 PrintSink", 10),
+        ])
+    );
+
+    // With the span, the wait is the source's.
+    events.extend(span(
+        SOURCE_IN_FLIGHT_WAIT,
+        key,
+        10 * US,
+        110 * US,
+        1,
+        SOURCE,
+        0,
+    ));
+    assert_eq!(
+        one_chain("in-flight", &events),
+        named(&[
+            ("source fill", 10),
+            ("source in-flight wait", 100),
+            ("enqueue P1 PrintSink", 5),
+            ("queue P1 PrintSink", 5),
+            ("exec P1 PrintSink", 10),
+        ])
+    );
+}
+
+#[test]
+fn a_dispatch_ends_the_queue() {
+    let key = Key(1, 1, 1);
+    let mut events = vec![
+        begin_keyless(SOURCE_FILL, 0, SOURCE),
+        end(SOURCE_FILL, 10 * US, SOURCE, key, 1, 0),
+    ];
+    events.extend(span(ENQUEUE, key, 10 * US, 15 * US, 1, SOURCE, 0));
+    events.extend(span(DISPATCH, key, 40 * US, 45 * US, 1, ENGINE, 0));
+    events.extend(span(EXEC, key, 47 * US, 60 * US, 1, ENGINE, 28));
+    assert_eq!(
+        one_chain("dispatch", &events),
+        named(&[
+            ("source fill", 10),
+            ("enqueue P1 PrintSink", 5),
+            ("queue P1 PrintSink", 25),
+            ("dispatch P1 PrintSink", 5),
+            ("untraced", 2),
+            ("exec P1 PrintSink", 13),
+        ])
+    );
+}
+
+#[test]
+fn a_full_channel_keeps_the_buffer_in_the_network_sink() {
+    // The first execution finds the channel full, a later execution sends the buffer at 500us.
+    let dir = TempDir::new("sink-backpressure");
+    let c1 = channel_tag("c1");
+    let key = Key(1, 1, 1);
+    let mut a = vec![
+        begin_keyless(SOURCE_FILL, 0, SOURCE),
+        end(SOURCE_FILL, 10 * US, SOURCE, key, 1, 0),
+    ];
+    a.extend(span(ENQUEUE, key, 10 * US, 11 * US, 1, SOURCE, 0));
+    a.extend(span(EXEC, key, 20 * US, 30 * US, 1, ENGINE, 0));
+    a.extend(span(EXEC, Key(1, 2, 1), 490 * US, 510 * US, 1, ENGINE, 0));
+    a.push(net(NET_SEND, key, 500 * US, c1));
+    write(
+        dir.path(),
+        1,
+        0,
+        0,
+        "query q(distributed=Q)\nsource 1 1 GeneratorSource\npipeline 1 - NetworkSink(connectionId: b:9090, channelId: c1)\n",
+        &a,
+        "a",
+    );
+    let mut b = vec![point(NET_RECV, key, 600 * US, 3)];
+    b.extend(span(ENQUEUE, key, 600 * US, 601 * US, 3, SOURCE, 0));
+    b.extend(span(EXEC, key, 610 * US, 620 * US, 3, ENGINE, 28));
+    write(
+        dir.path(),
+        2,
+        0,
+        0,
+        "query q(distributed=Q)\nsource 7 3 SourceThread(implementation:NetworkSource(c1))\npipeline 3 - PrintSink\n",
+        &b,
+        "b",
+    );
+    let stitched = stitch(&load(dir.path()), false, false);
+    assert_eq!((stitched.incomplete, stitched.chains.len()), (0, 1));
+    let names: Vec<(&str, i64)> = stitched.chains[0]
+        .segments
+        .iter()
+        .map(|s| (s.name.as_str(), us(s.t1 - s.t0)))
+        .collect();
+    assert!(
+        names.windows(2).any(|pair| pair
+            == [
+                ("exec P1 NetworkSink", 10),
+                ("network sink backpressure P1 NetworkSink", 470)
+            ]),
+        "{names:?}"
     );
 }
