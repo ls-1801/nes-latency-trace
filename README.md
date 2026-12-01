@@ -1,17 +1,24 @@
 # NES Latency Trace
 
-Analyzes the event traces of [NebulaStream](https://github.com/nebulastream/nebulastream) workers built with
-`-DNES_EVENT_TRACE_BACKENDS=ring`. It follows every buffer that reaches a sink back to the source buffer it came from, across
+Analyzes the event traces that [NebulaStream](https://github.com/nebulastream/nebulastream) workers record with the `ring` backend,
+which builds include by default. It follows every buffer that reaches a sink back to the source buffer it came from, across
 pipelines, windows, joins and network hops between workers, and splits its latency into stages.
 
 **Web app: https://ls-1801.github.io/nes-latency-trace/**. Load the trace files of a run and the analysis runs in your browser
 (WebAssembly); the files are not uploaded.
 
+## Recording a trace
+
+Workers record nothing until recording is turned on, either at startup with `--worker.event_trace.enabled=true` or while they
+run with `nes-cli trace on` (`nes-cli trace off` stops it). `--worker.event_trace.prefix=/tmp/trace/node1` sets where a worker
+writes its files, and `--worker.event_trace.query=<text>` traces the buffers of matching queries only. `nes-cli trace on|off
+<query>` switches the tracing of one running query.
+
 ## What to load
 
 The files of one run, from all of its workers, on one or several hosts:
 
-- `<prefix>.<pid>.bin` and `<prefix>.<pid>.plan` of every worker (`NES_LATENCY_TRACE_PREFIX` sets the prefix),
+- `<prefix>.<pid>.bin` and `<prefix>.<pid>.plan` of every worker (`worker.event_trace.prefix` sets the prefix),
 - optionally the OS scheduling events of `scripts/latency_sched.sh` (in the NebulaStream repository): `sched.txt` for a run on
   one host, `sched.<hostname>.txt` per host.
 
