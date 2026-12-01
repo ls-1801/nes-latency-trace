@@ -10,7 +10,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! OS scheduling events that scripts/latency_sched.sh records next to a trace.
+//! OS scheduling events that scripts/trace_sched.sh records next to a trace.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;

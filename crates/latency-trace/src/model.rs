@@ -93,7 +93,7 @@ pub struct Span {
     pub tuples: u64,
 }
 
-/// What the OS scheduler did with a thread, from scripts/latency_sched.sh.
+/// What the OS scheduler did with a thread, from scripts/trace_sched.sh.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CpuState {
     Running = 0,

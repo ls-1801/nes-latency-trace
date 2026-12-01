@@ -469,7 +469,7 @@ function renderGantt(chain) {
         pattern: label === "untraced work" ? {shape: "/", fgcolor: css("--card"), size: 6} : undefined},
       hovertemplate: `${label}: %{customdata[0]:.3f} ms, from %{customdata[1]:.3f} ms<br>%{customdata[2]}<extra></extra>`});
   }
-  /// OS scheduling (scripts/latency_sched.sh): below each thread, when it ran, waited for a CPU, or was asked to wake up by another
+  /// OS scheduling (scripts/trace_sched.sh): below each thread, when it ran, waited for a CPU, or was asked to wake up by another
   /// thread and not woken yet.
   const waker = name => name.replace(/\((.+)\)$/, (_, worker) => `(${DATA.workers.includes(worker) ? workerLabel(worker) : worker})`);
   DATA.cpuStates.forEach((state, index) => {
@@ -526,7 +526,7 @@ function renderGantt(chain) {
   wireTimeCursor(document.getElementById("gantt"));
   drawTimeCursor();
   document.getElementById("gantt-note").textContent = activity
-    ? "Below the buffer: what every thread of the workers it passed through did meanwhile, and their counters. Gaps on worker threads are untraced work, e.g. tasks of untraced queries. With scripts/latency_sched.sh, a CPU row under each thread shows when it ran, when it was runnable but waited for a CPU, and when another thread had asked to wake it but it was not woken yet."
+    ? "Below the buffer: what every thread of the workers it passed through did meanwhile, and their counters. Gaps on worker threads are untraced work, e.g. tasks of untraced queries. With scripts/trace_sched.sh, a CPU row under each thread shows when it ran, when it was runnable but waited for a CPU, and when another thread had asked to wake it but it was not woken yet."
     : "Thread activity and counters are exported for the slowest buffers and a sample of the others; pick one of those.";
   renderGanttCounters(chain, activity);
 }

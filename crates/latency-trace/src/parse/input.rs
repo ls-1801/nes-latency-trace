@@ -28,7 +28,7 @@ pub struct TraceInput {
     pub plan: Option<String>,
 }
 
-/// Scheduling events of scripts/latency_sched.sh.
+/// Scheduling events of scripts/trace_sched.sh.
 pub struct SchedInput {
     pub name: String,
     /// `None` for `sched.txt`, which belongs to all workers; the hostname for `sched.<hostname>.txt`.

@@ -470,7 +470,7 @@ fn chain_workers(chain: &Chain, trace: &Trace) -> Vec<usize> {
 }
 
 /// What the threads of the chain's workers did while the chain's buffer was on its way, in us relative to the chain's start. Gaps on
-/// worker threads are untraced work; the CPU states need scripts/latency_sched.sh.
+/// worker threads are untraced work; the CPU states need scripts/trace_sched.sh.
 fn thread_activity(
     chain: &Chain,
     trace: &Trace,

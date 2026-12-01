@@ -19,7 +19,7 @@ writes its files, and `--worker.event_trace.query=<text>` traces the buffers of 
 The files of one run, from all of its workers, on one or several hosts:
 
 - `<prefix>.<pid>.bin` and `<prefix>.<pid>.plan` of every worker (`worker.event_trace.prefix` sets the prefix),
-- optionally the OS scheduling events of `scripts/latency_sched.sh` (in the NebulaStream repository): `sched.txt` for a run on
+- optionally the OS scheduling events of `scripts/trace_sched.sh` (in the NebulaStream repository): `sched.txt` for a run on
   one host, `sched.<hostname>.txt` per host.
 
 In the web app, files can be loaded one by one, as a folder, gzipped (`.gz`), or packed in a `.tar`, `.tar.gz` or `.tgz`. Each load
